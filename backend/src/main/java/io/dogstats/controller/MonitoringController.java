@@ -1,12 +1,14 @@
 package io.dogstats.controller;
 
+import io.dogstats.model.AlertEntity;
 import io.dogstats.model.LogEntity;
 import io.dogstats.model.MetricEntity;
 import io.dogstats.model.TraceEntity;
+import io.dogstats.repository.AlertRepository;
 import io.dogstats.repository.LogRepository;
-import io.dogstats.repository.MetricRepository;
-import io.dogstats.repository.TraceRepository;
 import io.dogstats.service.SseService;
+import io.dogstats.service.TimeSeriesService;
+import io.dogstats.service.TopologyEngine;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
@@ -23,34 +25,32 @@ import java.util.stream.Collectors;
 @CrossOrigin(origins = "*")
 public class MonitoringController {
 
-    private final MetricRepository metricRepository;
+    private final TimeSeriesService timeSeriesService;
     private final LogRepository logRepository;
     private final TraceRepository traceRepository;
+    private final AlertRepository alertRepository;
     private final SseService sseService;
+    private final TopologyEngine topologyEngine;
 
-    public MonitoringController(MetricRepository metricRepository,
+    public MonitoringController(TimeSeriesService timeSeriesService,
                                 LogRepository logRepository,
                                 TraceRepository traceRepository,
-                                SseService sseService) {
-        this.metricRepository = metricRepository;
+                                AlertRepository alertRepository,
+                                SseService sseService,
+                                TopologyEngine topologyEngine) {
+        this.timeSeriesService = timeSeriesService;
         this.logRepository = logRepository;
         this.traceRepository = traceRepository;
+        this.alertRepository = alertRepository;
         this.sseService = sseService;
+        this.topologyEngine = topologyEngine;
     }
 
     // --- INGESTION ENDPOINTS ---
 
     @PostMapping("/metrics")
     public List<MetricEntity> ingestMetrics(@RequestBody List<MetricEntity> metrics) {
-        Instant now = Instant.now();
-        for (MetricEntity m : metrics) {
-            if (m.getTimestamp() == null) {
-                m.setTimestamp(now);
-            }
-        }
-        List<MetricEntity> saved = metricRepository.saveAll(metrics);
-        sseService.broadcast("metrics", saved);
-        return saved;
+        return timeSeriesService.ingest(metrics);
     }
 
     @PostMapping("/logs")
@@ -92,7 +92,14 @@ public class MonitoringController {
     @GetMapping("/metrics")
     public List<MetricEntity> getMetrics(@RequestParam(defaultValue = "15") int minutes) {
         Instant since = Instant.now().minus(minutes, ChronoUnit.MINUTES);
-        return metricRepository.findByTimestampAfterOrderByTimestampAsc(since);
+        // Uses lightning fast in-memory buffer query instead of DB hit
+        return timeSeriesService.getMetricsSince(since);
+    }
+
+    @GetMapping("/alerts")
+    public List<AlertEntity> getAlerts(@RequestParam(defaultValue = "60") int minutes) {
+        Instant since = Instant.now().minus(minutes, ChronoUnit.MINUTES);
+        return alertRepository.findByTimestampAfterOrderByTimestampDesc(since);
     }
 
     @GetMapping("/logs")
@@ -165,11 +172,17 @@ public class MonitoringController {
         return traceRepository.findByTraceIdOrderByStartTimeAsc(traceId);
     }
 
+    @GetMapping("/topology")
+    public Map<String, Object> getTopology(@RequestParam(defaultValue = "60") int minutes) {
+        return topologyEngine.generateTopology(minutes);
+    }
+
     @PostMapping("/clear")
     public Map<String, String> clearData() {
-        metricRepository.deleteAll();
+        timeSeriesService.clearBuffer();
         logRepository.deleteAll();
         traceRepository.deleteAll();
+        alertRepository.deleteAll();
         return Map.of("message", "All monitor databases cleared successfully");
     }
 
