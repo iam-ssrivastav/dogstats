@@ -4,13 +4,9 @@ A lightweight, self-hosted infrastructure monitoring platform with real-time met
 
 ## Architecture
 
-```
-┌──────────────┐       ┌──────────────────────┐       ┌──────────────────────┐
-│  Any App /   │──────▶│  Backend (Spring Boot)│◀─────▶│  Dashboard (React)   │
-│  Agent       │ POST  │  Port 8080            │  SSE  │  Port 5174           │
-│              │       │  H2 Database          │       │  Vite + TypeScript   │
-└──────────────┘       └──────────────────────┘       └──────────────────────┘
-```
+<p align="center">
+  <img src="architecture.svg" alt="DogStats Architecture" width="100%">
+</p>
 
 ### Components
 
