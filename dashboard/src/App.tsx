@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { 
   Activity, 
   ShieldAlert, 
-  FileText, 
   Cpu, 
   Trash2, 
   CheckCircle, 
@@ -16,9 +15,7 @@ import {
   Wifi,
   WifiOff,
   Database,
-  ExternalLink,
-  Layers,
-  ArrowRight
+  Layers
 } from 'lucide-react';
 import './App.css';
 
@@ -63,6 +60,21 @@ interface TraceSpan {
   errorMessage?: string;
 }
 
+interface EdgeStats {
+  source: string;
+  target: string;
+  calls: number;
+  errors: number;
+  totalDurationMs: number;
+  averageLatencyMs: number;
+  errorRatePercent: number;
+}
+
+interface TopologyData {
+  nodes: string[];
+  edges: EdgeStats[];
+}
+
 const BACKEND_URL = 'http://localhost:8080/api/v1';
 
 export default function App() {
@@ -75,6 +87,12 @@ export default function App() {
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [selectedTraceSpans, setSelectedTraceSpans] = useState<TraceSpan[]>([]);
   
+  // Topology States
+  const [apmSubTab, setApmSubTab] = useState<'explorer' | 'servicemap'>('explorer');
+  const [topologyData, setTopologyData] = useState<TopologyData>({ nodes: [], edges: [] });
+  const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+  const [hoveredEdge, setHoveredEdge] = useState<EdgeStats | null>(null);
+  
   // Filter States
   const [logSearch, setLogSearch] = useState('');
   const [logLevelFilter, setLogLevelFilter] = useState<string>('ALL');
@@ -83,10 +101,8 @@ export default function App() {
   
   // System Connection States
   const [isConnected, setIsConnected] = useState(false);
-  const [isPolling, setIsPolling] = useState(false);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [isClearing, setIsClearing] = useState(false);
-  const [isSimulating, setIsSimulating] = useState(false);
 
   // Dynamic Host Metric Calculations
   const getLatestMetricValue = (name: string): number => {
@@ -171,6 +187,16 @@ export default function App() {
     } catch (e) {}
   };
 
+  const fetchTopology = async () => {
+    try {
+      const res = await fetch(`${BACKEND_URL}/topology?minutes=30`);
+      if (res.ok) {
+        const data = await res.json();
+        setTopologyData(data);
+      }
+    } catch (e) {}
+  };
+
   const handleSelectTrace = (traceId: string) => {
     setSelectedTraceId(traceId);
     setSelectedTraceSpans([]);
@@ -185,6 +211,7 @@ export default function App() {
         setMetrics([]);
         setLogs([]);
         setTraces([]);
+        setTopologyData({ nodes: [], edges: [] });
         setSelectedTraceId(null);
         setSelectedTraceSpans([]);
       } catch (e) {
@@ -207,7 +234,6 @@ export default function App() {
 
       eventSource.onopen = () => {
         setIsConnected(true);
-        setIsPolling(false);
         setBackendError(null);
         if (pollingInterval) {
           clearInterval(pollingInterval);
@@ -248,6 +274,7 @@ export default function App() {
 
       eventSource.addEventListener('traces', () => {
         fetchTraceSummaries();
+        fetchTopology();
         if (selectedTraceId) {
           fetchTraceDetails(selectedTraceId);
         }
@@ -259,12 +286,12 @@ export default function App() {
         
         // Start polling fallback
         if (!pollingInterval) {
-          setIsPolling(true);
           pollingInterval = setInterval(() => {
             fetchMetrics();
             fetchLogs();
             fetchTraceSummaries();
             fetchServices();
+            fetchTopology();
           }, 3000);
         }
         // Attempt reconnect after 10s
@@ -279,6 +306,7 @@ export default function App() {
     fetchLogs();
     fetchTraceSummaries();
     fetchServices();
+    fetchTopology();
 
     return () => {
       if (eventSource) eventSource.close();
@@ -588,128 +616,183 @@ export default function App() {
           )}
 
           {activeTab === 'apm' && (
-            <div className="tab-view apm-view animate-fade-in">
-              <div className="apm-workspace">
-                {/* Traces List Panel (Left) */}
-                <div className="traces-list-panel glass-panel">
-                  <div className="panel-header">
-                    <Layers className="panel-icon" />
-                    <h3>Traces List</h3>
+            <div className="tab-view apm-view animate-fade-in" style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '16px' }}>
+              <div className="sub-tab-header glass-panel" style={{ display: 'flex', gap: '12px', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(0, 0, 0, 0.2)' }}>
+                <button 
+                  className={`sub-tab-btn ${apmSubTab === 'explorer' ? 'active' : ''}`}
+                  onClick={() => setApmSubTab('explorer')}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    background: apmSubTab === 'explorer' ? 'rgba(99, 102, 241, 0.15)' : 'transparent',
+                    border: 'none',
+                    color: apmSubTab === 'explorer' ? '#818cf8' : 'var(--text-muted)',
+                    padding: '8px 16px',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    transition: 'all 0.2s'
+                  }}
+                >
+                  <Layers style={{ width: '14px', height: '14px' }} />
+                  <span>Trace Explorer</span>
+                </button>
+                <button 
+                  className={`sub-tab-btn ${apmSubTab === 'servicemap' ? 'active' : ''}`}
+                  onClick={() => { setApmSubTab('servicemap'); fetchTopology(); }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    background: apmSubTab === 'servicemap' ? 'rgba(99, 102, 241, 0.15)' : 'transparent',
+                    border: 'none',
+                    color: apmSubTab === 'servicemap' ? '#818cf8' : 'var(--text-muted)',
+                    padding: '8px 16px',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    transition: 'all 0.2s'
+                  }}
+                >
+                  <Activity style={{ width: '14px', height: '14px' }} />
+                  <span>Service Dependency Map</span>
+                </button>
+              </div>
+
+              {apmSubTab === 'explorer' ? (
+                <div className="apm-workspace">
+                  {/* Traces List Panel (Left) */}
+                  <div className="traces-list-panel glass-panel">
+                    <div className="panel-header">
+                      <Layers className="panel-icon" />
+                      <h3>Traces List</h3>
+                    </div>
+                    <div className="traces-container">
+                      {traces.length === 0 ? (
+                        <div className="empty-state">
+                          <Flame className="empty-icon" />
+                          <p>No APM traces ingested yet.</p>
+                        </div>
+                      ) : (
+                        traces.map(trace => (
+                          <div 
+                            className={`trace-list-item ${selectedTraceId === trace.traceId ? 'selected' : ''} status-${trace.status.toLowerCase()}`}
+                            key={trace.traceId}
+                            onClick={() => handleSelectTrace(trace.traceId)}
+                          >
+                            <div className="trace-item-row">
+                              <span className="operation">{trace.rootSpanName}</span>
+                              <span className={`trace-status-dot ${trace.status.toLowerCase()}`}></span>
+                            </div>
+                            <div className="trace-item-row meta">
+                              <span className="service">{trace.rootServiceName}</span>
+                              <span className="duration">{trace.durationMs} ms</span>
+                            </div>
+                            <div className="trace-item-row meta-bottom">
+                              <span>{trace.spanCount} spans</span>
+                              <span>{formatTime(trace.startTime)}</span>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
-                  <div className="traces-container">
-                    {traces.length === 0 ? (
-                      <div className="empty-state">
-                        <Flame className="empty-icon" />
-                        <p>No APM traces ingested yet.</p>
-                      </div>
-                    ) : (
-                      traces.map(trace => (
-                        <div 
-                          className={`trace-list-item ${selectedTraceId === trace.traceId ? 'selected' : ''} status-${trace.status.toLowerCase()}`}
-                          key={trace.traceId}
-                          onClick={() => handleSelectTrace(trace.traceId)}
-                        >
-                          <div className="trace-item-row">
-                            <span className="operation">{trace.rootSpanName}</span>
-                            <span className={`trace-status-dot ${trace.status.toLowerCase()}`}></span>
+
+                  {/* Flame Graph & Trace Details Panel (Right) */}
+                  <div className="trace-details-panel glass-panel">
+                    {selectedTraceId ? (
+                      selectedTraceSpans.length === 0 ? (
+                        <div className="loading-state">
+                          <RefreshCw className="spinner" />
+                          <p>Loading trace spans...</p>
+                        </div>
+                      ) : (
+                        <div className="details-content">
+                          <div className="details-header">
+                            <div className="header-meta">
+                              <h2>{selectedTraceSpans[0]?.name}</h2>
+                              <p className="trace-id">ID: <code>{selectedTraceId}</code></p>
+                            </div>
+                            <div className="header-stats">
+                              <div className="stat">
+                                <span className="label">Root Service</span>
+                                <span className="value">{selectedTraceSpans[0]?.serviceName}</span>
+                              </div>
+                              <div className="stat">
+                                <span className="label">Total Duration</span>
+                                <span className="value cyan-col">
+                                  {computeTraceDuration(selectedTraceSpans)} ms
+                                </span>
+                              </div>
+                              <div className="stat">
+                                <span className="label">Total Spans</span>
+                                <span className="value">{selectedTraceSpans.length}</span>
+                              </div>
+                            </div>
                           </div>
-                          <div className="trace-item-row meta">
-                            <span className="service">{trace.rootServiceName}</span>
-                            <span className="duration">{trace.durationMs} ms</span>
+
+                          {/* Interactive Flame Graph component */}
+                          <div className="flame-graph-container">
+                            <h4>Interactive Spans Flame Graph</h4>
+                            <FlameGraph spans={selectedTraceSpans} />
                           </div>
-                          <div className="trace-item-row meta-bottom">
-                            <span>{trace.spanCount} spans</span>
-                            <span>{formatTime(trace.startTime)}</span>
+                          
+                          {/* Spans List detail */}
+                          <div className="spans-list-container">
+                            <h4>Spans Table</h4>
+                            <div className="spans-table">
+                              <div className="table-header">
+                                <span>Service</span>
+                                <span>Span Operation</span>
+                                <span>Offset</span>
+                                <span>Duration</span>
+                                <span>Status</span>
+                              </div>
+                              {selectedTraceSpans.map(span => {
+                                const rootStart = new Date(selectedTraceSpans[0].startTime).getTime();
+                                const offset = new Date(span.startTime).getTime() - rootStart;
+                                return (
+                                  <div className={`table-row status-${span.status.toLowerCase()}`} key={span.spanId}>
+                                    <span className={`cell-service service-${span.serviceName}`}>{span.serviceName}</span>
+                                    <span className="cell-name">{span.name}</span>
+                                    <span className="cell-offset">+{offset} ms</span>
+                                    <span className="cell-duration">{span.durationMs} ms</span>
+                                    <span className={`cell-status ${span.status.toLowerCase()}`}>
+                                      {span.status}
+                                      {span.errorMessage && (
+                                        <span className="error-tooltip-anchor" title={span.errorMessage}>
+                                          <AlertTriangle className="span-err-icon" />
+                                        </span>
+                                      )}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
-                      ))
+                      )
+                    ) : (
+                      <div className="select-prompt">
+                        <Flame className="prompt-icon glow-active" />
+                        <h3>Select a Trace to Inspect APM</h3>
+                        <p>Select a trace from the left panel to render its execution span flame graph and distributed paths.</p>
+                      </div>
                     )}
                   </div>
                 </div>
-
-                {/* Flame Graph & Trace Details Panel (Right) */}
-                <div className="trace-details-panel glass-panel">
-                  {selectedTraceId ? (
-                    selectedTraceSpans.length === 0 ? (
-                      <div className="loading-state">
-                        <RefreshCw className="spinner" />
-                        <p>Loading trace spans...</p>
-                      </div>
-                    ) : (
-                      <div className="details-content">
-                        <div className="details-header">
-                          <div className="header-meta">
-                            <h2>{selectedTraceSpans[0]?.name}</h2>
-                            <p className="trace-id">ID: <code>{selectedTraceId}</code></p>
-                          </div>
-                          <div className="header-stats">
-                            <div className="stat">
-                              <span className="label">Root Service</span>
-                              <span className="value">{selectedTraceSpans[0]?.serviceName}</span>
-                            </div>
-                            <div className="stat">
-                              <span className="label">Total Duration</span>
-                              <span className="value cyan-col">
-                                {computeTraceDuration(selectedTraceSpans)} ms
-                              </span>
-                            </div>
-                            <div className="stat">
-                              <span className="label">Total Spans</span>
-                              <span className="value">{selectedTraceSpans.length}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Interactive Flame Graph component */}
-                        <div className="flame-graph-container">
-                          <h4>Interactive Spans Flame Graph</h4>
-                          <FlameGraph spans={selectedTraceSpans} />
-                        </div>
-                        
-                        {/* Spans List detail */}
-                        <div className="spans-list-container">
-                          <h4>Spans Table</h4>
-                          <div className="spans-table">
-                            <div className="table-header">
-                              <span>Service</span>
-                              <span>Span Operation</span>
-                              <span>Offset</span>
-                              <span>Duration</span>
-                              <span>Status</span>
-                            </div>
-                            {selectedTraceSpans.map(span => {
-                              const rootStart = new Date(selectedTraceSpans[0].startTime).getTime();
-                              const offset = new Date(span.startTime).getTime() - rootStart;
-                              return (
-                                <div className={`table-row status-${span.status.toLowerCase()}`} key={span.spanId}>
-                                  <span className={`cell-service service-${span.serviceName}`}>{span.serviceName}</span>
-                                  <span className="cell-name">{span.name}</span>
-                                  <span className="cell-offset">+{offset} ms</span>
-                                  <span className="cell-duration">{span.durationMs} ms</span>
-                                  <span className={`cell-status ${span.status.toLowerCase()}`}>
-                                    {span.status}
-                                    {span.errorMessage && (
-                                      <span className="error-tooltip-anchor" title={span.errorMessage}>
-                                        <AlertTriangle className="span-err-icon" />
-                                      </span>
-                                    )}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  ) : (
-                    <div className="select-prompt">
-                      <Flame className="prompt-icon glow-active" />
-                      <h3>Select a Trace to Inspect APM</h3>
-                      <p>Select a trace from the left panel to render its execution span flame graph and distributed paths.</p>
-                    </div>
-                  )}
-                </div>
-              </div>
+              ) : (
+                <ServiceTopologyMap 
+                  data={topologyData}
+                  hoveredNode={hoveredNode}
+                  setHoveredNode={setHoveredNode}
+                  hoveredEdge={hoveredEdge}
+                  setHoveredEdge={setHoveredEdge}
+                />
+              )}
             </div>
           )}
 
@@ -1060,6 +1143,280 @@ function FlameGraph({ spans }: { spans: TraceSpan[] }) {
             <p>Hover over a span bar inside the flame graph to view latency splits, service details, and operations.</p>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+// Service Topology Map Component
+function ServiceTopologyMap({ 
+  data, 
+  hoveredNode, 
+  setHoveredNode,
+  hoveredEdge,
+  setHoveredEdge 
+}: { 
+  data: TopologyData; 
+  hoveredNode: string | null; 
+  setHoveredNode: (node: string | null) => void;
+  hoveredEdge: EdgeStats | null;
+  setHoveredEdge: (edge: EdgeStats | null) => void;
+}) {
+  const width = 800;
+  const height = 500;
+  const cx = width / 2;
+  const cy = height / 2;
+  const radius = 160;
+
+  if (!data || !data.nodes || data.nodes.length === 0) {
+    return (
+      <div className="empty-state glass-panel" style={{ padding: '60px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: '520px' }}>
+        <Activity className="empty-icon spinner" style={{ width: '48px', height: '48px', color: 'var(--color-primary)', marginBottom: '16px' }} />
+        <h3>Reconstructing Service Topology...</h3>
+        <p style={{ color: 'var(--text-dim)', maxWidth: '400px', margin: '8px auto 0' }}>Awaiting APM traces from the local agent to dynamically map out microservice dependency relationships.</p>
+      </div>
+    );
+  }
+
+  // Position nodes in a circle
+  const nodePositions: { [key: string]: { x: number; y: number } } = {};
+  data.nodes.forEach((node, i) => {
+    const angle = (i / data.nodes.length) * 2 * Math.PI - Math.PI / 2;
+    nodePositions[node] = {
+      x: cx + radius * Math.cos(angle),
+      y: cy + radius * Math.sin(angle)
+    };
+  });
+
+  // Helper to color nodes based on type
+  const getNodeColor = (node: string) => {
+    if (node === 'database') return '#14b8a6';
+    if (node === 'stripe-api') return '#ec4899';
+    if (node === 'gateway-service') return 'var(--color-primary)';
+    if (node === 'auth-service') return '#3b82f6';
+    if (node === 'payment-service') return '#8b5cf6';
+    if (node === 'inventory-service') return 'var(--color-cyan)';
+    if (node === 'notification-service') return '#10b981';
+    return '#6b7280';
+  };
+
+  return (
+    <div className="topology-map-container" style={{ display: 'flex', flexDirection: 'column', flex: 1, height: '100%', gap: '16px' }}>
+      <div className="topology-map-card glass-panel" style={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: 1, padding: '24px', borderRadius: '12px', minHeight: '520px', overflow: 'hidden' }}>
+        
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--border-color)', paddingBottom: '16px', marginBottom: '16px' }}>
+          <div>
+            <h3 style={{ margin: '0 0 4px 0', fontSize: '16px', fontWeight: 'bold' }}>Microservices Dependency Graph</h3>
+            <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-dim)' }}>Visualizing live REST and DB connection channels. Moving dash speed represents relative load.</p>
+          </div>
+          <div style={{ display: 'flex', gap: '16px', fontSize: '11px', fontWeight: 600 }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981' }}></span> Healthy
+            </span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#ef4444' }}></span> High Error (&gt;10%)
+            </span>
+          </div>
+        </div>
+
+        <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: '100%', overflow: 'visible', maxHeight: '460px' }}>
+            <defs>
+              <marker id="arrow-green" viewBox="0 0 10 10" refX="28" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#10b981" />
+              </marker>
+              <marker id="arrow-red" viewBox="0 0 10 10" refX="28" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#ef4444" />
+              </marker>
+              <marker id="arrow-orange" viewBox="0 0 10 10" refX="28" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#f59e0b" />
+              </marker>
+              <filter id="node-shadow" x="-30%" y="-30%" width="160%" height="160%">
+                <feDropShadow dx="0" dy="6" stdDeviation="6" floodColor="#000" floodOpacity="0.4" />
+              </filter>
+            </defs>
+
+            {/* Edges */}
+            {data.edges.map((edge, idx) => {
+              const sourcePos = nodePositions[edge.source];
+              const targetPos = nodePositions[edge.target];
+              if (!sourcePos || !targetPos) return null;
+
+              const isHighlighted = hoveredNode === null || hoveredNode === edge.source || hoveredNode === edge.target;
+              const isHovered = hoveredEdge === edge;
+
+              let strokeColor = '#10b981';
+              let markerId = 'arrow-green';
+              if (edge.errorRatePercent > 10) {
+                strokeColor = '#ef4444';
+                markerId = 'arrow-red';
+              } else if (edge.errorRatePercent > 0) {
+                strokeColor = '#f59e0b';
+                markerId = 'arrow-orange';
+              }
+
+              // Calls drive dash animation speed
+              const speed = Math.max(0.4, 2.5 - edge.calls * 0.1) + 's';
+
+              return (
+                <g 
+                  key={idx} 
+                  onMouseEnter={() => setHoveredEdge(edge)}
+                  onMouseLeave={() => setHoveredEdge(null)}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <line
+                    x1={sourcePos.x}
+                    y1={sourcePos.y}
+                    x2={targetPos.x}
+                    y2={targetPos.y}
+                    stroke="transparent"
+                    strokeWidth="12"
+                  />
+                  <line
+                    x1={sourcePos.x}
+                    y1={sourcePos.y}
+                    x2={targetPos.x}
+                    y2={targetPos.y}
+                    className="topology-edge-line"
+                    stroke={strokeColor}
+                    strokeWidth={isHovered ? 3.5 : 2}
+                    strokeOpacity={isHighlighted ? (isHovered ? 1.0 : 0.6) : 0.15}
+                    markerEnd={`url(#${markerId})`}
+                    style={{
+                      strokeDasharray: '6, 6',
+                      animation: `flow-traffic ${speed} linear infinite`
+                    }}
+                  />
+                </g>
+              );
+            })}
+
+            {/* Nodes */}
+            {data.nodes.map((node) => {
+              const pos = nodePositions[node];
+              if (!pos) return null;
+
+              const isHighlighted = hoveredNode === null || hoveredNode === node;
+              const nodeColor = getNodeColor(node);
+              const hasErrors = data.edges.some(e => (e.source === node || e.target === node) && e.errorRatePercent > 10);
+
+              return (
+                <g
+                  key={node}
+                  transform={`translate(${pos.x}, ${pos.y})`}
+                  onMouseEnter={() => setHoveredNode(node)}
+                  onMouseLeave={() => setHoveredNode(null)}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <circle
+                    r={hoveredNode === node ? 32 : 24}
+                    fill="transparent"
+                    stroke={hasErrors ? '#ef4444' : nodeColor}
+                    strokeWidth="2"
+                    strokeOpacity={isHighlighted ? 0.35 : 0.08}
+                  />
+                  <circle
+                    r={hoveredNode === node ? 28 : 20}
+                    fill="#0f111a"
+                    stroke={isHighlighted ? (hasErrors ? '#ef4444' : nodeColor) : '#1e202c'}
+                    strokeWidth={hoveredNode === node ? 3 : 2}
+                    filter="url(#node-shadow)"
+                  />
+                  <text
+                    y={hoveredNode === node ? 45 : 35}
+                    textAnchor="middle"
+                    fill={isHighlighted ? '#ffffff' : 'var(--text-dim)'}
+                    fontSize="11"
+                    fontWeight="700"
+                  >
+                    {node}
+                  </text>
+                  <text
+                    y="5"
+                    textAnchor="middle"
+                    fill={nodeColor}
+                    fontSize={hoveredNode === node ? "13" : "11"}
+                    fontWeight="800"
+                  >
+                    {node === 'database' ? 'DB' : node.substring(0, 2).toUpperCase()}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+
+          {/* Connection Stats Tooltip */}
+          {hoveredEdge && (
+            <div 
+              className="topology-tooltip glass-panel animate-fade-in"
+              style={{
+                position: 'absolute',
+                top: '0px',
+                left: '0px',
+                padding: '16px',
+                borderRadius: '8px',
+                background: 'rgba(11, 12, 19, 0.95)',
+                border: `1px solid ${hoveredEdge.errorRatePercent > 10 ? '#ef4444' : 'var(--border-color)'}`,
+                boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
+                zIndex: 10,
+                minWidth: '240px'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '6px' }}>
+                <span style={{ fontSize: '9px', textTransform: 'uppercase', color: 'var(--text-dim)', fontWeight: 700 }}>Connection Status</span>
+                <span className={`status-tag ${hoveredEdge.errorRatePercent > 10 ? 'error' : 'ok'}`} style={{ fontSize: '9px' }}>
+                  {hoveredEdge.errorRatePercent > 10 ? 'Degraded' : 'Operational'}
+                </span>
+              </div>
+              <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', fontWeight: 'bold' }}>
+                {hoveredEdge.source} <span style={{ color: 'var(--text-dim)' }}>➔</span> {hoveredEdge.target}
+              </h4>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Throughput:</span>
+                  <span style={{ fontWeight: 600 }}>{hoveredEdge.calls} total calls</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Avg Latency:</span>
+                  <span style={{ fontWeight: 600, color: 'var(--color-cyan)' }}>{hoveredEdge.averageLatencyMs} ms</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Error Rate:</span>
+                  <span style={{ fontWeight: 600, color: hoveredEdge.errorRatePercent > 0 ? '#ef4444' : '#10b981' }}>{hoveredEdge.errorRatePercent}%</span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Service Stats Tooltip */}
+          {hoveredNode && !hoveredEdge && (
+            <div 
+              className="topology-tooltip glass-panel animate-fade-in"
+              style={{
+                position: 'absolute',
+                top: '0px',
+                left: '0px',
+                padding: '16px',
+                borderRadius: '8px',
+                background: 'rgba(11, 12, 19, 0.95)',
+                border: '1px solid var(--border-color)',
+                boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
+                zIndex: 10,
+                minWidth: '220px'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '6px' }}>
+                <span style={{ fontSize: '9px', textTransform: 'uppercase', color: 'var(--text-dim)', fontWeight: 700 }}>Service Unit</span>
+                <span style={{ fontSize: '9px', padding: '1px 5px', borderRadius: '4px', background: 'rgba(16,185,129,0.15)', color: '#10b981', fontWeight: 700 }}>Active</span>
+              </div>
+              <h4 style={{ margin: '0 0 6px 0', fontSize: '14px', fontWeight: 'bold' }}>{hoveredNode}</h4>
+              <p style={{ margin: 0, fontSize: '11px', color: 'var(--text-muted)', lineHeight: '1.4' }}>
+                Currently handles <strong>{data.edges.filter(e => e.source === hoveredNode).length}</strong> downstream targets and receives traffic from <strong>{data.edges.filter(e => e.target === hoveredNode).length}</strong> upstream clients.
+              </p>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

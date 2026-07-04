@@ -1289,3 +1289,52 @@
 
 .severity-tag.warn { background: rgba(245, 158, 11, 0.15); color: var(--color-warning); }
 .severity-tag.critical { background: rgba(239, 68, 68, 0.15); color: var(--color-danger); }
+
+/* Service Map Animations & Styling */
+@keyframes flow-traffic {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    r: 24px;
+    stroke-opacity: 0.5;
+  }
+  100% {
+    r: 34px;
+    stroke-opacity: 0.05;
+  }
+}
+
+.topology-edge-line {
+  transition: stroke-width 0.2s, stroke-opacity 0.2s;
+}
+
+.node-pulse {
+  animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+  transform-origin: center;
+}
+
+.sub-tab-btn:hover {
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: #fff !important;
+}
+
+.sub-tab-btn.active:hover {
+  background: rgba(99, 102, 241, 0.2) !important;
+  color: #818cf8 !important;
+}
+
+.topology-map-card {
+  background: rgba(10, 11, 18, 0.5);
+  border: 1px solid var(--border-color);
+  backdrop-filter: blur(16px);
+}
+
+.topology-tooltip {
+  backdrop-filter: blur(24px);
+  pointer-events: none;
+}
+
